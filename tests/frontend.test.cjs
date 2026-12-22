@@ -27,7 +27,7 @@ test('task search and status filters affect the rendered board',async()=>{
 test('templates preserve scope restrictions and update counters',()=>{
  const {elements:e}=boot();e.get('task-template').value='audit';e.get('task-target').value='a.xml';
  e.get('apply-template').onclick();
- assert.match(e.get('task-form').elements.prompt.value,/DB2/);
+ assert.match(e.get('task-form').elements.prompt.value,/다른 DB용 SQL은 바꾸지 마세요/);
  assert.match(e.get('task-form').elements.prompt.value,/소스는 수정하지/);
  assert.match(e.get('task-lengths').textContent,/12000/);
 });
