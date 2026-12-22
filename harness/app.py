@@ -7,14 +7,13 @@ from pathlib import Path
 import secrets
 import shutil
 import sqlite3
-import subprocess
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 import webbrowser
 
-from .core import Store, Manager, Problem, validate_config
+from .core import Store, Manager, Problem, data_folder, git, validate_config
 
 STATIC = Path(__file__).parent / "static"
 
@@ -22,8 +21,7 @@ STATIC = Path(__file__).parent / "static"
 class InstanceLock:
     """OS-released lock: a second server must not recover an active run."""
     def __init__(self, root):
-        Path(root).mkdir(parents=True, exist_ok=True)
-        self.file = open(Path(root) / "instance.lock", "a+b")
+        self.file = open(data_folder(root) / "instance.lock", "a+b")
         self.file.seek(0)
         self.file.write(b"0")
         self.file.flush()
@@ -77,6 +75,14 @@ def make_handler(manager):
 
         def do_GET(self):
             if not self.trusted():
+                port = self.server.server_port
+                if self.path == "/" and self.headers.get("Host") == f"localhost:{port}":
+                    # Same PC, other name: send it to the one address the checks accept.
+                    self.send_response(302)
+                    self.send_header("Location", f"http://127.0.0.1:{port}/")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 return self.reply(403, {"error": "로컬 주소에서 접속해 주세요."})
             try:
                 u = urlparse(self.path)
@@ -164,18 +170,22 @@ def create_demo(manager):
         if manager.active:
             raise Problem("실행 중인 작업이 끝난 뒤 데모를 준비해 주세요.")
         repo = manager.store.root / "sample-repository"
-        if not repo.exists():
-            repo.mkdir()
+        try:
+            ready = (repo / ".git").exists() and bool(git(repo, "rev-parse", "HEAD"))
+        except Problem:
+            ready = False  # an earlier attempt stopped before the first commit
+        if not ready:
+            repo.mkdir(exist_ok=True)
             (repo / "calculator.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
             (repo / "test_calculator.py").write_text(
                 "import unittest\nfrom calculator import add\n\nclass TestAdd(unittest.TestCase):\n"
                 "    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n", encoding="utf-8")
             (repo / ".gitignore").write_text("__pycache__/\n", encoding="utf-8")
-            for argv in (["git", "init"], ["git", "add", "."],
-                         ["git", "-c", "user.name=Harness Demo", "-c", "user.email=demo@localhost",
-                          "commit", "-m", "Initialize isolated sample"]):
-                subprocess.run(argv, cwd=repo, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                               timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            # Unsigned: a user's commit signing would ask for a key or fail in the background.
+            for args in (["init"], ["add", "."],
+                         ["-c", "user.name=Harness Demo", "-c", "user.email=demo@localhost",
+                          "-c", "commit.gpgsign=false", "commit", "-m", "Initialize isolated sample"]):
+                git(repo, *args)
         existing = manager.store.rows("SELECT id FROM projects WHERE path=?", (str(repo),))
         project = manager.store.one("projects", existing[0]["id"]) if existing else manager.project({
             "name": "시작하기 · 샘플 프로젝트", "path": str(repo), "allowed": ["calculator.py"],
@@ -194,9 +204,16 @@ def main():
     parser.add_argument("--data", default=str(Path.cwd() / ".harness"))
     parser.add_argument("--open", action="store_true", help="Open the local browser")
     args = parser.parse_args()
-    lock = InstanceLock(args.data)
+    try:
+        lock = InstanceLock(args.data)
+    except (Problem, OSError) as e:
+        raise SystemExit(f"시작하지 못했습니다. {e}")
     manager = Manager(Store(args.data))
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(manager))
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(manager))
+    except (OSError, OverflowError) as e:
+        lock.close()
+        raise SystemExit(f"{args.port}번 포트를 열지 못했습니다. --port 8766처럼 다른 포트를 지정해 주세요. ({e})")
     server.daemon_threads = True
     print(f"Harness Studio: http://127.0.0.1:{server.server_port}", flush=True)
     if args.open:

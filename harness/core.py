@@ -43,10 +43,22 @@ class Cancelled(Halt):
     pass
 
 
+OWN_FILES = {"instance.lock", "studio.sqlite3", "studio.sqlite3-journal", "sample-repository", "workspaces", "runs"}
+
+
+def data_folder(root):
+    root = Path(root).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    # Started inside a user's repository, this folder must not count as a change or be committed.
+    # Anything else in it, including a .gitignore, belongs to the user, so the folder is left alone.
+    if {p.name for p in root.iterdir()} <= OWN_FILES:
+        (root / ".gitignore").write_text("*\n", encoding="utf-8")
+    return root
+
+
 class Store:
     def __init__(self, root):
-        self.root = Path(root).resolve()
-        self.root.mkdir(parents=True, exist_ok=True)
+        self.root = data_folder(root)
         self.db = self.root / "studio.sqlite3"
         with self.connect() as c:
             c.executescript("""
@@ -122,9 +134,12 @@ class Store:
 
 
 def git(path, *args):
-    p = subprocess.run(["git", "-C", str(path), *args], stdout=subprocess.PIPE,
-                       stderr=subprocess.PIPE, timeout=30, encoding="utf-8", errors="replace",
-                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    try:
+        p = subprocess.run(["git", "-C", str(path), *args], stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, timeout=30, encoding="utf-8", errors="replace",
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except FileNotFoundError:
+        raise Problem("Git을 찾지 못했습니다. Git을 설치하고 Harness Studio를 다시 켜 주세요.")
     if p.returncode:
         raise Problem(p.stderr.strip()[:2000] or "Git 작업에 실패했습니다.")
     return p.stdout if "-z" in args else p.stdout.rstrip("\r\n")
@@ -240,6 +255,14 @@ def parse_review(path):
     if result["passed"] and result["findings"]:
         raise Halt("검수 통과 표시와 지적 사항이 충돌합니다.")
     return result
+
+
+DEMO_STAGES = (
+    ("preflight", "데모: 실제 실행에서는 저장소 상태와 기준 커밋을 확인합니다."),
+    ("worker", "데모: 실제 실행에서는 따로 만든 작업 폴더에서 Codex가 코드를 고칩니다."),
+    ("tests", "데모: 실제 실행에서는 등록한 검사 명령을 돌립니다."),
+    ("reviewer", "데모: 실제 실행에서는 읽기 전용으로 띄운 다른 Codex가 바뀐 코드를 검수합니다."),
+)
 
 
 class Manager:
@@ -448,9 +471,9 @@ class Manager:
         try:
             if mode == "demo":
                 # Exercises lifecycle without touching the registered source or calling AI.
-                for stage in ("preflight", "worker", "tests", "reviewer"):
-                    self.stage(run, stage, "데모: " + stage + " 흐름 시뮬레이션")
-                    for _ in range(8):
+                for stage, message in DEMO_STAGES:
+                    self.stage(run, stage, message)
+                    for _ in range(15):  # 1.5 seconds, long enough to read each step
                         self.check(deadline)
                         time.sleep(.1)
                 result["simulation"] = True
