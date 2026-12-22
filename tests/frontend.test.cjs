@@ -1,7 +1,8 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
-function boot(){
- const html=fs.readFileSync(path.join(__dirname,'../harness/static/index.html'),'utf8');
+const html=fs.readFileSync(path.join(__dirname,'../harness/static/index.html'),'utf8');
+function boot(run){
+ const timers=[];
  const elements=new Map([...html.matchAll(/id="([^"]+)"/g)].map(m=>[m[1],{
   value:'',textContent:'',innerHTML:'',dataset:{},classList:{add(){},remove(){},toggle(){}},
   addEventListener(){},showModal(){this.open=true},reset(){},querySelector(){return {textContent:''}},
@@ -11,9 +12,9 @@ function boot(){
  const project={id:'p',name:'Example',config:{allowed:['a.xml'],commands:[],retries:1,timeout:600}};
  const state={projects:[project],tasks:[{id:'t',project_id:'p',title:'Find me',prompt:'hello',acceptance:'test',status:'todo'}],runs:[],system:{codex:true,python:'3.12'},active:null,csrf:'test'};
  const context=vm.createContext({document:{hidden:false,getElementById(id){assert.ok(elements.has(id),`missing HTML id ${id}`);return elements.get(id)},querySelectorAll(){return []},addEventListener(){}},
-  fetch:async()=>({ok:true,json:async()=>state}),setTimeout(){},clearTimeout(){},setInterval(){},confirm:()=>true,console,Date});
+  fetch:async url=>({ok:true,json:async()=>url.startsWith('/api/runs/')?run:state}),setTimeout(fn,ms){timers.push(ms);return timers.length},clearTimeout(){},setInterval(){},confirm:()=>true,console,Date});
  vm.runInContext(fs.readFileSync(path.join(__dirname,'../harness/static/app.js'),'utf8'),context);
- return {elements,context,state};
+ return {elements,context,state,timers};
 }
 test('task search and status filters affect the rendered board',async()=>{
  const {elements:e,context:c}=boot();await vm.runInContext('refresh()',c);
@@ -37,4 +38,21 @@ test('HTML escapes task content and displays acceptance',async()=>{
  assert.doesNotMatch(e.get('task-board').innerHTML,/<script>/);
  assert.match(e.get('task-board').innerHTML,/&lt;script&gt;/);
  assert.match(e.get('task-board').innerHTML,/test/);
+});
+test('an open run shows every step and refreshes faster than the board',async()=>{
+ const run={id:'r',task_id:'t',mode:'demo',attempt:0,status:'running',stage:'tests',summary:'',events:[{seq:1,kind:'worker',message:'edit',created:'2026-01-01T00:00:00Z'}]};
+ const {elements:e,context:c,timers}=boot(run);await vm.runInContext('refresh()',c);await vm.runInContext("showRun('r')",c);
+ const step=name=>e.get('run-stages').innerHTML.match(new RegExp(`class="stage ([a-z]*)">${name}<`))[1];
+ assert.deepEqual(['경로 확인','Codex 수정','자동 검사','독립 검수'].map(step),['done','done','current','']);
+ assert.match(e.get('run-output').textContent,/Codex 수정\nedit/);
+ assert.doesNotMatch(e.get('run-meta').innerHTML,/시도 0/);
+ assert.ok(timers.at(-1)<=500);
+ const count=timers.length;Object.assign(run,{status:'demo_done',stage:'demo_done',events:[]});await vm.runInContext('updateRun()',c);
+ assert.deepEqual(['경로 확인','Codex 수정','자동 검사','독립 검수'].map(step),['done','done','done','done']);
+ assert.equal(timers.length,count);
+ Object.assign(run,{status:'reviewed',stage:'reviewed'});await vm.runInContext('updateRun()',c);
+ assert.equal(step('자동 검사'),'');
+});
+test('the sample button comes before the empty numbers and board',()=>{
+ assert.ok(html.indexOf('id="demo-create"')<html.indexOf('class="stats"'));
 });

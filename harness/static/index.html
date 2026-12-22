@@ -21,6 +21,7 @@
   <header class="topbar"><span id="breadcrumb">워크스페이스 / 작업 현황</span><span id="system-status" class="system-status">환경 확인 중</span></header>
   <section id="page-overview" class="page">
     <div class="page-heading"><div><h1>작업을 맡기고,<br>결과를 확인하세요.</h1><p>코드 수정부터 독립 검수까지, 하나의 작업 흐름으로 관리합니다.</p></div><button class="primary" id="new-task">＋ 새 작업</button></div>
+    <div id="welcome" class="welcome"><div class="welcome-icon">↗</div><h2>첫 작업을 시작해 보세요</h2><p>프로젝트를 연결하거나 샘플로 작업 흐름을 확인할 수 있습니다.<br>샘플의 데모 실행은 AI를 호출하거나 원본 코드를 수정하지 않습니다.</p><div><button class="primary" id="welcome-project">프로젝트 연결</button><button class="secondary" id="demo-create">샘플 준비</button></div></div>
     <div class="stats">
       <article><span>등록된 작업</span><strong id="stat-total">0</strong><small>프로젝트 전체</small></article>
       <article><span>실행 중</span><strong id="stat-running">0</strong><small>현재 진행 중인 작업</small></article>
@@ -31,7 +32,6 @@
     <div class="filters"><input id="task-search" type="search" aria-label="작업 검색" placeholder="제목·지시 내용 검색"><select id="status-filter" aria-label="작업 상태"><option value="">모든 상태</option><option value="todo">대기</option><option value="running">실행 중</option><option value="verified">검사 통과</option><option value="blocked">확인 필요</option><option value="failed">검증 실패</option><option value="cancelled">중단</option></select><button class="secondary" id="reset-filters">필터 초기화</button><button class="secondary" id="refresh-now">새로고침</button></div>
     <p id="connection-note" class="help" role="status"></p>
     <div id="task-board" class="board"></div>
-    <div id="welcome" class="welcome"><div class="welcome-icon">↗</div><h2>첫 작업을 시작해 보세요</h2><p>프로젝트를 연결하거나 샘플로 작업 흐름을 확인할 수 있습니다.<br>샘플의 데모 실행은 AI를 호출하거나 원본 코드를 수정하지 않습니다.</p><div><button class="primary" id="welcome-project">프로젝트 연결</button><button class="secondary" id="demo-create">샘플 준비</button></div></div>
     <div class="workflow-strip"><b>실행 흐름</b><span>경로 확인</span><i>→</i><span>Codex 수정</span><i>→</i><span>자동 검사</span><i>→</i><span>독립 검수</span><i>→</i><span>결과 보고</span></div>
   </section>
   <section id="page-projects" class="page hidden"><div class="page-heading"><div><div class="eyebrow">PROJECTS</div><h1>프로젝트</h1><p>작업 경로와 수정 범위, 검사 기준을 한곳에서 관리합니다.</p></div><button class="primary" id="new-project">＋ 프로젝트 연결</button></div><div id="project-list" class="project-list"></div></section>
