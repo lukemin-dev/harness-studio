@@ -5,7 +5,7 @@
 3. For frontend changes, run `node --check harness/static/app.js` and inspect the
    actual local page at both a wide and narrow browser width.
 4. Describe the behavior changed, checks performed and remaining limitations.
-5. Never include local `.harness` state, company sources or credentials.
+5. Never include local `.harness` state, private sources or credentials.
 
 The automated suite substitutes the AI responses but exercises real Git
 worktrees and test subprocesses. A live Codex check is optional and consumes

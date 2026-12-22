@@ -1,10 +1,22 @@
 # Harness Studio
 
-Codex CLI에 코드 수정을 맡기고, 테스트와 검수까지 거친 결과를 확인하는 로컬 웹 프로그램입니다. [English](#english)
+한국어 | [English](./README.en.md)
 
-![샘플 작업이 올라간 작업 보드](docs/board.png)
+Codex CLI에 코드 수정을 맡기고, 테스트와 다른 Codex의 검수까지 거친 결과를 확인하는 로컬 웹 프로그램입니다.
 
-작업을 실행하면 이 순서로 진행합니다.
+![작업 카드에서 데모를 누르면 경로 확인, Codex 수정, 자동 검사, 독립 검수가 차례로 지나가고 결과 화면이 나옵니다](docs/demo.gif)
+
+위 화면은 AI를 부르지 않는 데모입니다. Git과 [uv](https://docs.astral.sh/uv/)가 있으면 한 줄로 켜서 똑같이 해 볼 수 있습니다.
+
+```bash
+uvx --from git+https://github.com/lukemin-dev/harness-studio harness-studio --open
+```
+
+`--from`을 빼고 `uvx harness-studio`라고 쓰지 마세요. PyPI에 있는 `harness-studio`는 이름만 같은 다른 사람의 프로그램입니다.
+
+브라우저가 열리면 **샘플 준비**를 누르고, 작업 카드의 **데모**를 누릅니다. Codex가 없어도 됩니다.
+
+## 작업을 실행하면
 
 1. 원본 저장소는 그대로 두고, 따로 만든 작업 폴더(git worktree)에서 Codex가 코드를 고칩니다.
 2. 미리 적어 둔 테스트 명령을 돌립니다.
@@ -18,13 +30,7 @@ Codex CLI에 코드 수정을 맡기고, 테스트와 검수까지 거친 결과
 
 Python 3.10 이상과 Git이 필요합니다. 파이썬 표준 라이브러리만 써서 같이 설치되는 패키지는 없습니다.
 
-[uv](https://docs.astral.sh/uv/)가 있으면 한 줄로 켤 수 있습니다.
-
-```bash
-uvx --from git+https://github.com/lukemin-dev/harness-studio harness-studio --open
-```
-
-저장소를 받아서 켜려면 이렇게 합니다.
+uv가 없으면 저장소를 받아서 켭니다.
 
 ```bash
 git clone https://github.com/lukemin-dev/harness-studio.git
@@ -32,11 +38,11 @@ cd harness-studio
 python3 -m harness.app --open
 ```
 
-Windows에서는 `python -m harness.app --open`을 쓰거나 `start.cmd`를 더블클릭합니다.
+Windows에서는 `python -m harness.app --open`을 씁니다. `start.cmd`를 더블클릭해도 되는데, Windows 기본 설정처럼 PowerShell 스크립트 실행이 막혀 있으면 켜지지 않습니다.
 
-브라우저에서 http://127.0.0.1:8765 가 열립니다. 포트와 데이터 폴더는 `--port 8766 --data 원하는폴더`처럼 바꿀 수 있습니다.
+브라우저에서 http://127.0.0.1:8765 가 열립니다. 포트와 데이터 폴더는 `--port 8766 --data 원하는폴더`처럼 바꿀 수 있습니다. 끌 때는 터미널에서 Ctrl+C를 누릅니다.
 
-Codex가 없어도 화면은 볼 수 있습니다. **샘플 준비**를 누르고 작업 카드의 **데모**를 누르면, AI를 부르지 않고 단계가 넘어가는 모습만 보여 줍니다.
+데모는 단계가 넘어가는 모습과 각 단계에서 하는 일만 보여 줍니다. 코드를 고치거나 테스트를 돌리지는 않습니다.
 
 ![데모를 실행한 화면](docs/demo-run.png)
 
@@ -47,6 +53,10 @@ Codex가 없어도 화면은 볼 수 있습니다. **샘플 준비**를 누르�
 3. **프로젝트 연결**에서 내 Git 저장소의 맨 위 폴더를 등록합니다. 커밋이 하나 이상 있어야 하고, 커밋하지 않은 변경이 있으면 시작하지 않습니다.
 4. **새 작업**에 할 일과 완료 기준을 적고 실행합니다.
 5. 결과에서 변경 내용과 검사 결과, 보고서를 확인합니다.
+
+등록한 작업은 보드에 카드로 쌓이고, 실행 결과에 따라 칸을 옮깁니다.
+
+![샘플 작업이 올라간 작업 보드](docs/board.png)
 
 할 일과 완료 기준은 이런 식으로 적습니다.
 
@@ -100,10 +110,10 @@ Codex가 없어도 화면은 볼 수 있습니다. **샘플 준비**를 누르�
 - 고치는 Codex와 검수하는 Codex는 따로 실행되지만 같은 모델을 씁니다.
 - Codex 사용량이나 비용은 보여 주지 않습니다.
 - 프로그램을 강제로 끄면 실행 중이던 프로세스가 남을 수 있습니다.
-- 작업 기록과 로그는 `.harness/`에 암호화하지 않고 저장합니다. 이 폴더는 Git에 올라가지 않습니다.
+- 작업 기록과 로그는 프로그램을 켠 폴더 아래 `.harness/`에 암호화하지 않고 저장합니다. 이 폴더는 Git에 올라가지 않습니다.
 - 로그는 명령 하나에 1,500줄까지만 남깁니다.
 
-실제 Codex 실행은 2026년 10월 Windows에서 계산기 샘플로 확인했습니다([기록](docs/END-TO-END-VALIDATION.md)). 큰 저장소에서 오래 돌려 보지는 않았습니다.
+실제 Codex 실행은 2026년 10월 Windows에서 계산기 샘플로 확인했습니다([기록](docs/END-TO-END-VALIDATION.md)). 큰 저장소에서 오래 돌려 보지는 않았습니다. Linux에서는 설치와 데모, 자동 테스트까지만 확인했습니다.
 
 ## 테스트
 
@@ -124,15 +134,3 @@ tests/            자동 테스트
 ```
 
 작업을 하나씩 반복 실행하는 아이디어는 [Ralph](https://github.com/chrismdp/ralph)에서 얻었고, 코드는 따로 만들었습니다.
-
-## English
-
-Harness Studio is a local web app for the Codex CLI. You describe a task, Codex edits the code in a separate git worktree, your own test commands run, and a second, read-only Codex reviews the change. The diff, test output and review end up on one screen. It never merges or pushes for you.
-
-```bash
-uvx --from git+https://github.com/lukemin-dev/harness-studio harness-studio --open
-```
-
-It needs Python 3.10+ and Git, and installs no other packages. To look around without Codex, click **샘플 준비** (create sample) and then **데모** (demo), which walks through the stages without calling any AI. For real runs, install the Codex CLI and run `codex login`.
-
-The interface is in Korean for now. It runs one task at a time with your own user permissions, so only register repositories and commands you trust.
