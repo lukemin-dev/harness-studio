@@ -2,6 +2,10 @@ let state={projects:[],tasks:[],runs:[]}, csrf='', selectedRun=null, selectedTab
 const $=id=>document.getElementById(id);
 const labels={todo:'대기',running:'실행 중',verified:'소스·검사 통과',reviewed:'소스 검수 통과',failed:'검증 실패',blocked:'확인 필요',cancelled:'사용자 중단',interrupted:'종료로 중단',demo_done:'데모 완료',no_changes:'변경 없음'};
 const stages={queued:'준비 대기',preflight:'경로 확인',worker:'Codex 수정',tests:'자동 검사',reviewer:'독립 검수'};
+const stageOrder=['preflight','worker','tests','reviewer'];
+// 'reviewed' means no test command was registered, so that step is not shown as passed.
+const stageClass=(r,k)=>r.stage===k?'current':['verified','demo_done'].includes(r.status)||r.status==='reviewed'&&k!=='tests'||stageOrder.indexOf(k)<stageOrder.indexOf(r.stage)?'done':'';
+const attempt=r=>r.attempt?` · 시도 ${r.attempt}`:'';
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const badge=s=>`<span class="badge ${['verified','reviewed'].includes(s)?'good':s==='running'?'running':s==='demo_done'?'demo':s==='todo'?'':'issue'}">${escape(labels[s]||s)}</span>`;
 function toast(s){$('toast').textContent=s;$('toast').classList.remove('hidden');clearTimeout(toast.timer);toast.timer=setTimeout(()=>$('toast').classList.add('hidden'),6500)}
@@ -23,20 +27,27 @@ function render(){
  $('task-board').innerHTML=columns.map(([name,fn])=>{const list=tasks.filter(fn);return `<section class="column"><div class="column-title">${name}<span class="count">${list.length}</span></div>${list.map(card).join('')||'<p class="empty-column">등록된 작업이 없습니다</p>'}</section>`}).join('');
  $('welcome').classList.toggle('hidden',state.tasks.length>0);
  $('project-list').innerHTML=state.projects.map(p=>`<article class="project-card"><h3>${escape(p.name)}</h3><p class="path">${escape(p.path)}</p><dl><dt>수정 허용 범위</dt><dd>${escape(p.config.allowed.join('\n'))}</dd><dt>검사 명령</dt><dd>${p.config.commands.length?escape(JSON.stringify(p.config.commands,null,2)):'없음 · 자동 검사 없이 검수만 수행'}</dd><dt>모델</dt><dd>${escape(p.config.model||'CLI 기본 설정')}</dd><dt>규칙</dt><dd>${escape(p.config.rules||'미지정')}</dd><dt>재수정 / 시간</dt><dd>${p.config.retries}회 / ${p.config.timeout}초</dd></dl><button class="secondary" data-edit="${p.id}">설정 수정</button></article>`).join('')||'<p>연결된 프로젝트가 없습니다. 프로젝트 연결 버튼으로 시작하세요.</p>';
- $('history-list').innerHTML=state.runs.map(r=>`<article class="history-row">${badge(r.status)}<div class="title"><h3>${escape(state.tasks.find(t=>t.id===r.task_id)?.title||r.task_id)}</h3><small>${escape(new Date(r.created).toLocaleString('ko-KR'))} · ${r.mode==='demo'?'데모':'Codex'} · 시도 ${r.attempt}</small></div><button class="secondary" data-run="${r.id}">상세 보기</button></article>`).join('')||'<p>아직 실행 기록이 없습니다.</p>';
+ $('history-list').innerHTML=state.runs.map(r=>`<article class="history-row">${badge(r.status)}<div class="title"><h3>${escape(state.tasks.find(t=>t.id===r.task_id)?.title||r.task_id)}</h3><small>${escape(new Date(r.created).toLocaleString('ko-KR'))} · ${r.mode==='demo'?'데모':'Codex'}${attempt(r)}</small></div><button class="secondary" data-run="${r.id}">상세 보기</button></article>`).join('')||'<p>아직 실행 기록이 없습니다.</p>';
 }
 async function refresh(){const next=await api('/api/state');const changed=JSON.stringify(next)!==JSON.stringify(state);state=next;csrf=state.csrf;if(changed)render()}
 function projectDialog(id){const form=$('project-form');form.reset();const p=state.projects.find(p=>p.id===id);form.elements.id.value=id||'';$('project-form-title').textContent=p?'프로젝트 설정':'프로젝트 연결';if(p){form.elements.name.value=p.name;form.elements.path.value=p.path;for(const key of ['retries','timeout','rules','model'])form.elements[key].value=p.config[key]??'';form.elements.allowed.value=p.config.allowed.join('\n');form.elements.commands.value=JSON.stringify(p.config.commands,null,2)}form.querySelector('.form-error').textContent='';$('project-dialog').showModal()}
 function taskDialog(){if(!state.projects.length){toast('먼저 프로젝트를 연결해 주세요.');return projectDialog()}$('task-form').reset();$('task-project').innerHTML=state.projects.map(p=>`<option value="${p.id}">${escape(p.name)}</option>`).join('');$('task-form').querySelector('.form-error').textContent='';$('task-project').value=$('project-filter').value||state.projects[0].id;taskInfo();taskLengths();$('task-dialog').showModal()}
 async function start(id,mode){if(mode==='codex'&&!confirm('Codex가 별도 작업 폴더에서 코드를 수정하고 등록된 검사 명령을 실행합니다. 계정 사용량이 소비됩니다. 실행할까요?'))return;try{const r=await api('/api/start',{task_id:id,mode});await refresh();await showRun(r.id)}catch(e){toast(e.message)}}
 async function showRun(id){selectedRun=id;cursor=0;logLines=[];selectedTab='log';document.querySelectorAll('.detail-tabs button').forEach(b=>b.classList.toggle('selected',b.id==='tab-log'));if(!$('run-dialog').open)$('run-dialog').showModal();await updateRun()}
-async function updateRun(){if(!selectedRun||!$('run-dialog').open)return;const requested=selectedRun;const r=await api(`/api/runs/${requested}?after=${cursor}`);if(selectedRun!==requested)return;lastRun=r;if(r.events.length){cursor=r.events.at(-1).seq;logLines.push(...r.events.map(e=>`[${new Date(e.created).toLocaleTimeString('ko-KR')}] ${e.kind}\n${e.message}`));logLines=logLines.slice(-1500)}
- $('run-title').textContent=state.tasks.find(t=>t.id===r.task_id)?.title||'실행 상세';$('run-meta').innerHTML=badge(r.status)+` <span class="help">${r.mode==='demo'?'데모 모드':'Codex 모드'} · 시도 ${r.attempt}</span>`;
- $('run-stages').innerHTML=Object.entries(stages).filter(([k])=>k!=='queued').map(([k,v])=>`<span class="stage ${r.stage===k?'current':''}">${v}</span>`).join('');
+async function updateRun(){if(!selectedRun||!$('run-dialog').open)return;const requested=selectedRun,from=cursor;const r=await api(`/api/runs/${requested}?after=${from}`);if(selectedRun!==requested||cursor!==from)return;lastRun=r;if(r.events.length){cursor=r.events.at(-1).seq;logLines.push(...r.events.map(e=>`[${new Date(e.created).toLocaleTimeString('ko-KR')}] ${stages[e.kind]||labels[e.kind]||e.kind}\n${e.message}`));logLines=logLines.slice(-1500)}
+ $('run-title').textContent=state.tasks.find(t=>t.id===r.task_id)?.title||'실행 상세';$('run-meta').innerHTML=badge(r.status)+` <span class="help">${r.mode==='demo'?'데모 모드':'Codex 모드'}${attempt(r)}</span>`;
+ $('run-stages').innerHTML=stageOrder.map(k=>`<span class="stage ${stageClass(r,k)}">${stages[k]}</span>`).join('');
  $('run-summary').textContent=r.summary||'작업을 진행하고 있습니다.';$('run-workspace').textContent=r.workspace?`작업 폴더: ${r.workspace}`:'데모에서는 별도 소스 폴더를 만들지 않습니다.';
  $('stop-run').classList.toggle('hidden',r.status!=='running');$('download-report').href=`/api/runs/${r.id}/report`;
- if(selectedTab==='log')$('run-output').textContent=logLines.join('\n\n')||'로그를 기다리는 중입니다.';
- if(selectedTab==='result')$('run-output').textContent=JSON.stringify(r.result,null,2);
+ if(selectedTab==='log')output(logLines.join('\n\n')||'로그를 기다리는 중입니다.');
+ if(selectedTab==='result')output(JSON.stringify(r.result,null,2));
+ // The board refreshes every 2 seconds, which skips short steps. Ask more often while a run is open.
+ clearTimeout(updateRun.timer);if(r.status==='running'&&!document.hidden)updateRun.timer=setTimeout(()=>updateRun().catch(()=>{}),500);
+}
+function output(text){
+ const box=$('run-output');if(box.textContent===text)return; // rewriting it would drop the user's selection
+ const follow=selectedTab==='log'&&box.scrollHeight-box.scrollTop-box.clientHeight<40;
+ box.textContent=text;if(follow)box.scrollTop=box.scrollHeight;
 }
 document.querySelectorAll('.nav').forEach(e=>e.onclick=()=>page(e.dataset.page));
 document.querySelectorAll('.close-dialog').forEach(e=>e.onclick=()=>e.closest('dialog').close());
