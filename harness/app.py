@@ -90,7 +90,7 @@ def make_handler(manager):
                 if path == "/api/state":
                     data = manager.store.state()
                     data.update(csrf=csrf, active=manager.active,
-                                system={"codex": bool(manager.codex), "git": bool(shutil.which("git")),
+                                system={"codex": bool(manager.codex), "claude": bool(manager.claude), "git": bool(shutil.which("git")),
                                         "python": sys.version.split()[0], "version": "0.1.0"})
                     return self.reply(200, data)
                 if path.startswith("/api/projects/") and path.endswith("/preflight"):
@@ -146,7 +146,7 @@ def make_handler(manager):
                 elif path == "/api/tasks":
                     result = manager.task(data)
                 elif path == "/api/start":
-                    result = manager.start(data.get("task_id"), data.get("mode", "codex"))
+                    result = manager.start(data.get("task_id"), data.get("mode", "run"))
                 elif path == "/api/stop":
                     manager.stop(data.get("run_id"))
                     result = {"stopping": True}
@@ -187,9 +187,11 @@ def create_demo(manager):
                           "-c", "commit.gpgsign=false", "commit", "-m", "Initialize isolated sample"]):
                 git(repo, *args)
         existing = manager.store.rows("SELECT id FROM projects WHERE path=?", (str(repo),))
+        ai = "claude" if manager.claude and not manager.codex else "codex"
         project = manager.store.one("projects", existing[0]["id"]) if existing else manager.project({
             "name": "시작하기 · 샘플 프로젝트", "path": str(repo), "allowed": ["calculator.py"],
             "commands": [["{python}", "-m", "unittest", "-v"]], "retries": 1, "timeout": 600,
+            "editor": ai, "reviewer": ai,
             "rules": "함수 이름과 인자를 유지합니다. 테스트 파일을 변경하지 않습니다.",
         })
         task = manager.task({"project_id": project["id"], "title": "샘플 흐름 확인",

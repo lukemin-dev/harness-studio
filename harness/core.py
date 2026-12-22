@@ -31,6 +31,11 @@ def ident():
     return uuid.uuid4().hex
 
 
+AI_NAMES = {"codex": "Codex", "claude": "Claude"}
+AI_LINE_LIMIT = 8 * 1024 * 1024  # one JSON event per line; a cut line could not be parsed
+REVIEW_DIFF_LIMIT = 200000
+
+
 class Problem(ValueError):
     pass
 
@@ -185,18 +190,29 @@ def validate_config(data):
         raise Problem("재시도·제한시간은 정수로 입력해 주세요.")
     if not 0 <= retries <= 3 or not 10 <= timeout <= 7200:
         raise Problem("재시도는 0~3회, 전체 제한시간은 10~7200초입니다.")
-    if not isinstance(data.get("model", ""), str):
-        raise Problem("모델 이름은 문자열이어야 합니다.")
-    model = data.get("model", "").strip()
-    if len(model) > 100 or any(c.isspace() for c in model):
-        raise Problem("모델 이름은 공백 없이 100자 이하로 입력해 주세요.")
+    models = {}
+    for key in ("model", "claude_model"):
+        value = data.get(key, "")
+        if not isinstance(value, str):
+            raise Problem("모델 이름은 문자열이어야 합니다.")
+        models[key] = value.strip()
+        if len(models[key]) > 100 or any(c.isspace() for c in models[key]) or models[key].startswith("-"):
+            raise Problem("모델 이름은 공백 없이 100자 이하로 입력해 주세요.")
+    roles = {key: data.get(key, "codex") for key in ("editor", "reviewer")}
+    if any(not isinstance(v, str) or v not in AI_NAMES for v in roles.values()):
+        raise Problem("수정 담당과 검수 담당은 Codex나 Claude 중에서 골라 주세요.")
     rules = data.get("rules", "")
     if not isinstance(rules, str) or len(rules) > 12000 or "\0" in rules:
         raise Problem("프로젝트 규칙은 12000자 이하의 문자열이어야 합니다.")
     return name, str(path), {
         "allowed": list(dict.fromkeys(allowed)), "commands": commands, "retries": retries, "timeout": timeout,
-        "rules": rules, "model": model,
+        "rules": rules, **models, **roles,
     }
+
+
+def role_ai(config, role):
+    # Projects saved before Claude was supported have no role settings.
+    return config.get(role, "codex")
 
 
 def allowed_path(path, patterns):
@@ -229,6 +245,29 @@ def fingerprint(workspace):
     return result
 
 
+def review_diff(workspace):
+    """The whole change as text, for a reviewer that has no command to run git with."""
+    parts = [git(workspace, "diff", "--no-ext-diff", "--no-color", "HEAD")]
+    new = git(workspace, "ls-files", "--others", "--exclude-standard", "-z")
+    for name in (x for x in new.split("\0") if x):
+        path = Path(workspace) / name
+        if path.is_symlink():
+            body = "심볼릭 링크 -> " + os.readlink(path)
+        elif path.stat().st_size > REVIEW_DIFF_LIMIT:
+            body = None
+        else:
+            raw = path.read_bytes()
+            body = None if b"\0" in raw else raw.decode("utf-8", errors="replace")
+        if body is None:
+            raise Halt(f"검수 담당에게 보여 줄 수 없는 새 파일이 있습니다: {name}")
+        parts.append(f"새 파일: {name}\n{body}")
+    text = "\n\n".join(x for x in parts if x)
+    # Reviewing a part of the change must not count as reviewing it.
+    if len(text) > REVIEW_DIFF_LIMIT:
+        raise Halt("변경 내용이 너무 길어 Claude에게 한 번에 보여 줄 수 없습니다. 작업을 나누거나 검수 담당을 Codex로 바꿔 주세요.")
+    return text
+
+
 REVIEW_SCHEMA = {
     "type": "object",
     "properties": {
@@ -257,23 +296,28 @@ def parse_review(path):
     return result
 
 
-DEMO_STAGES = (
-    ("preflight", "데모: 실제 실행에서는 저장소 상태와 기준 커밋을 확인합니다."),
-    ("worker", "데모: 실제 실행에서는 따로 만든 작업 폴더에서 Codex가 코드를 고칩니다."),
-    ("tests", "데모: 실제 실행에서는 등록한 검사 명령을 돌립니다."),
-    ("reviewer", "데모: 실제 실행에서는 읽기 전용으로 띄운 다른 Codex가 바뀐 코드를 검수합니다."),
-)
+def demo_stages(config):
+    editor, reviewer = (role_ai(config, x) for x in ("editor", "reviewer"))
+    other = "다른 " if editor == reviewer else ""
+    return (
+        ("preflight", "데모: 실제 실행에서는 저장소 상태와 기준 커밋을 확인합니다."),
+        ("worker", f"데모: 실제 실행에서는 따로 만든 작업 폴더에서 {AI_NAMES[editor]}가 코드를 고칩니다."),
+        ("tests", "데모: 실제 실행에서는 등록한 검사 명령을 돌립니다."),
+        ("reviewer", f"데모: 실제 실행에서는 읽기 전용으로 띄운 {other}{AI_NAMES[reviewer]}가 바뀐 코드를 검수합니다."),
+    )
 
 
 class Manager:
-    def __init__(self, store, codex=None):
+    def __init__(self, store, codex=None, claude=None):
         self.store = store
         self.codex = codex or shutil.which("codex")
+        self.claude = claude or shutil.which("claude")
         self.lock = threading.Lock()
         self.active = None
         self.stop_flag = threading.Event()
         self.process = None
         self.command_error = ""
+        self.command_result = None
         self.thread = None
         self.store.recover()
 
@@ -313,16 +357,8 @@ class Manager:
                 "미커밋 변경이 있습니다." if dirty else "기준 커밋과 깨끗한 저장소를 확인했습니다.")
         except (Problem, OSError, subprocess.SubprocessError) as exc:
             add("repository", "fail", str(exc))
-        executable = shutil.which(self.codex) if self.codex else None
-        add("codex", "pass" if executable else "fail", "Codex CLI 설치 확인" if executable else "Codex CLI를 찾지 못했습니다.")
-        if executable:
-            try:
-                auth = subprocess.run([executable, "login", "status"], capture_output=True,
-                    timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-                add("login", "pass" if auth.returncode == 0 else "fail",
-                    "로그인 상태 확인" if auth.returncode == 0 else "Codex 로그인이 필요합니다.")
-            except (OSError, subprocess.SubprocessError):
-                add("login", "unknown", "로그인 상태를 확인하지 못했습니다.")
+        for ai in dict.fromkeys(role_ai(project["config"], x) for x in ("editor", "reviewer")):
+            self.preflight_ai(ai, add)
         for index, command in enumerate(project["config"]["commands"], 1):
             program = command[0].replace("{python}", sys.executable)
             candidate = Path(project["path"]) / program
@@ -335,18 +371,39 @@ class Manager:
         return {"project_id": project_id, "ready": not any(c["status"] == "fail" for c in checks),
                 "checks": checks, "scope": "실행 전 확인만 수행. AI 수정·검사 명령·DB 작업은 실행하지 않았습니다."}
 
-    def start(self, task_id, mode="codex"):
-        if mode not in {"codex", "demo"}:
+    def preflight_ai(self, ai, add):
+        name = {"codex": "Codex CLI", "claude": "Claude Code"}[ai]
+        command = getattr(self, ai)
+        executable = shutil.which(command) if command else None
+        add(ai, "pass" if executable else "fail", f"{name} 설치 확인" if executable else f"{name}를 찾지 못했습니다.")
+        if not executable:
+            return
+        login, args = {"codex": ("login", ["login", "status"]), "claude": ("claude_login", ["auth", "status"])}[ai]
+        try:
+            # The output can hold an email address, so only the exit code is used.
+            auth = subprocess.run([executable, *args], stdin=subprocess.DEVNULL, capture_output=True,
+                timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            add(login, "pass" if auth.returncode == 0 else "fail",
+                "로그인 상태 확인" if auth.returncode == 0 else f"{AI_NAMES[ai]} 로그인이 필요합니다.")
+        except (OSError, subprocess.SubprocessError):
+            add(login, "unknown", "로그인 상태를 확인하지 못했습니다.")
+
+    def start(self, task_id, mode="run"):
+        if mode not in {"run", "demo"}:
             raise Problem("실행 모드가 올바르지 않습니다.")
         with self.lock:
             if self.active:
                 raise Problem("다른 작업이 실행 중입니다. 종료 후 실행해 주세요.")
             task = self.store.one("tasks", task_id)
             project = self.store.one("projects", task["project_id"])
-            if mode == "codex" and not self.codex:
-                raise Problem("Codex CLI를 찾지 못했습니다. 설치 후 다시 실행해 주세요.")
-            if mode == "codex" and git(project["path"], "status", "--porcelain"):
-                raise Problem("원본 저장소에 미커밋 변경이 있습니다. 먼저 보존·정리해 주세요. 실행은 HEAD 커밋을 기준으로 합니다.")
+            if mode == "run":
+                roles = [role_ai(project["config"], x) for x in ("editor", "reviewer")]
+                for ai, name in (("codex", "Codex CLI"), ("claude", "Claude Code")):
+                    if ai in roles and not getattr(self, ai):
+                        raise Problem(f"{name}를 찾지 못했습니다. 설치하고 Harness Studio를 다시 켜 주세요.")
+                if git(project["path"], "status", "--porcelain"):
+                    raise Problem("원본 저장소에 미커밋 변경이 있습니다. 먼저 보존·정리해 주세요. 실행은 HEAD 커밋을 기준으로 합니다.")
+                mode = "/".join(roles)  # kept with the run: the project can be changed later
             key = ident()
             self.store.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                                (key, task_id, "running", mode, "queued", 0, None, None, "",
@@ -392,9 +449,10 @@ class Manager:
         self.store.execute("UPDATE runs SET stage=?,updated=? WHERE id=?", (stage, now(), run))
         self.store.event(run, stage, message)
 
-    def command(self, run, argv, cwd, deadline, input_text=None):
+    def command(self, run, argv, cwd, deadline, input_text=None, line_limit=16384):
         self.check(deadline)
         self.command_error = ""
+        self.command_result = None
         # No shell interpolation; no elevated or bypass flags.
         flags = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if os.name == "nt" else {"start_new_session": True}
         env = os.environ.copy()
@@ -408,7 +466,7 @@ class Manager:
         def read():
             try:
                 while True:
-                    raw = p.stdout.readline(16384)
+                    raw = p.stdout.readline(line_limit)
                     if not raw:
                         break
                     lines.put(raw.decode("utf-8", errors="replace"))
@@ -442,8 +500,13 @@ class Manager:
                                 message = entry.get("message") or (detail.get("message") if isinstance(detail, dict) else detail)
                                 if message:
                                     self.command_error = str(message)[:1500]
+                            elif isinstance(entry, dict) and entry.get("type") == "result":
+                                self.command_result = entry
+                                if entry.get("is_error"):
+                                    self.command_error = str(entry.get("result") or entry.get("errors") or entry.get("subtype"))[:1500]
                         except ValueError:
-                            pass
+                            if line.startswith("error:"):
+                                self.command_error = line.strip()[:1500]
                         count += 1
                         if count <= 1500:
                             self.store.event(run, "output", line.rstrip())
@@ -471,7 +534,7 @@ class Manager:
         try:
             if mode == "demo":
                 # Exercises lifecycle without touching the registered source or calling AI.
-                for stage, message in DEMO_STAGES:
+                for stage, message in demo_stages(project["config"]):
                     self.stage(run, stage, message)
                     for _ in range(15):  # 1.5 seconds, long enough to read each step
                         self.check(deadline)
@@ -504,7 +567,7 @@ class Manager:
 
     def real_run(self, run, task, project, deadline, result):
         config = project["config"]
-        model_args = ["--model", config["model"]] if config.get("model") else []
+        editor, reviewer = role_ai(config, "editor"), role_ai(config, "reviewer")
         self.stage(run, "preflight", "저장소 상태와 기준 커밋 확인")
         base = git(project["path"], "rev-parse", "HEAD")
         workspace = self.store.root / "workspaces" / run
@@ -515,28 +578,23 @@ class Manager:
         self.store.execute("UPDATE runs SET workspace=?,base=? WHERE id=?", (str(workspace), base, run))
         artifact = self.store.root / "runs" / run
         artifact.mkdir(parents=True)
-        schema = artifact / "review-schema.json"
-        schema.write_text(json.dumps(REVIEW_SCHEMA), encoding="utf-8")
         feedback = ""
         for attempt in range(config["retries"] + 1):
             self.check(deadline)
             result.update(checks=[], review=None, changed_files=[], attempt=attempt + 1)
             self.store.execute("UPDATE runs SET attempt=? WHERE id=?", (attempt + 1, run))
-            self.stage(run, "worker", f"수정 담당 실행 ({attempt + 1}/{config['retries'] + 1})")
+            self.stage(run, "worker", f"{AI_NAMES[editor]}로 수정 담당 실행 ({attempt + 1}/{config['retries'] + 1})")
             prompt = (
                 f"작업: {task['title']}\n{task['prompt']}\n완료 기준:\n{task['acceptance']}\n"
                 f"프로젝트 규칙:\n{config['rules']}\n허용 파일 패턴: {config['allowed']}\n"
                 f"등록된 검사 명령: {json.dumps(config['commands'], ensure_ascii=False)}\n"
                 f"실행 가능한 Python: {sys.executable} (검사 명령의 {{python}}에 사용)\n"
-                "기존 AGENTS.md를 따르세요. 허용 파일 외 수정 금지. Git commit/push/reset 금지. "
+                "저장소에 AGENTS.md나 CLAUDE.md가 있으면 읽고 따르세요. 허용 파일 외 수정 금지. Git commit/push/reset 금지. "
                 "DB/외부 시스템에 쓰기 금지. 자격 증명을 출력하지 마세요. "
                 "검사 규칙·테스트를 통과 목적으로 약화하지 마세요. 마지막에 변경과 미검증 항목을 보고하세요.\n"
                 f"이전 검수 지적:\n{feedback}"
             )
-            rc = self.command(run, [self.codex, "-a", "never", "exec", "--sandbox", "workspace-write",
-                                   "-C", str(workspace), "--json", *model_args, "-"], workspace, deadline, prompt)
-            if rc:
-                raise Halt(self.codex_failure("수정", rc))
+            self.edit(run, editor, config, workspace, deadline, prompt)
             self.guard(workspace, base, config["allowed"])
             before = fingerprint(workspace)
             result["changed_files"] = list(before)
@@ -559,7 +617,7 @@ class Manager:
                 if attempt == config["retries"]:
                     return "failed", "검사가 실패했고 재시도 한도에 도달했습니다."
                 continue
-            self.stage(run, "reviewer", "별도 읽기 전용 검수 담당 실행")
+            self.stage(run, "reviewer", f"{AI_NAMES[reviewer]}로 별도 읽기 전용 검수 담당 실행")
             review_file = artifact / f"review-{attempt + 1}.json"
             review_prompt = (
                 f"독립 검수 담당입니다. 기준 커밋 {base} 대비 현재 변경을 검수하세요. 파일 수정 금지.\n"
@@ -570,11 +628,7 @@ class Manager:
                 "문법 오류, 동작 변경, 누락, 구조 변경, 검사 약화를 찾으세요. "
                 "passed는 지적 사항이 없을 때만 true. 미실행 DB/화면 검증을 통과했다고 쓰지 마세요."
             )
-            rc = self.command(run, [self.codex, "-a", "never", "exec", "--sandbox", "read-only",
-                                   "-C", str(workspace), "--json", "--output-schema", str(schema),
-                                   "-o", str(review_file), *model_args, "-"], workspace, deadline, review_prompt)
-            if rc:
-                raise Halt(self.codex_failure("검수", rc))
+            self.review(run, reviewer, config, workspace, deadline, review_prompt, review_file)
             self.guard(workspace, base, config["allowed"])
             if fingerprint(workspace) != before:
                 raise Halt("검수 중 파일이 변경되어 결과를 인정하지 않습니다.")
@@ -588,17 +642,62 @@ class Manager:
             self.store.event(run, "retry", feedback)
         return "failed", "독립 검수를 통과하지 못했고 재시도 한도에 도달했습니다."
 
-    def codex_failure(self, role, code):
-        error = self.command_error.lower()
-        if "out of credits" in error:
-            reason = "워크스페이스 크레딧이 부족합니다. 계정 사용량 또는 관리자 설정을 확인해 주세요."
-        elif "not supported" in error and "model" in error:
-            reason = "현재 계정에서 지원하지 않는 모델입니다. 프로젝트의 Codex 모델 설정을 확인해 주세요."
-        elif "rate limit" in error or "usage limit" in error:
+    def codex_args(self, sandbox, workspace, config, *extra):
+        model = ["--model", config["model"]] if config.get("model") else []
+        return [self.codex, "-a", "never", "exec", "--sandbox", sandbox, "-C", str(workspace), "--json", *extra, *model, "-"]
+
+    def claude_args(self, tools, config, *extra):
+        # Claude Code has no sandbox on every platform, so it gets file tools only.
+        # --restricted keeps those inside the working folder and skips the user's own settings and hooks.
+        model = ["--model", config["claude_model"]] if config.get("claude_model") else []
+        return [self.claude, "-p", "--output-format", "stream-json", "--verbose", "--restricted", "--strict-mcp-config",
+                "--no-session-persistence", "--permission-prompts", "none", "--tools", tools, *extra, *model]
+
+    def edit(self, run, ai, config, workspace, deadline, prompt):
+        if ai == "claude":
+            prompt += "\n명령은 실행할 수 없습니다. 검사 명령은 수정이 끝난 뒤 프로그램이 실행합니다."
+            argv, limit = self.claude_args("Read,Grep,Glob,Edit,Write", config, "--permission-mode", "acceptEdits"), AI_LINE_LIMIT
+        else:
+            argv, limit = self.codex_args("workspace-write", workspace, config), 16384
+        self.run_ai(run, ai, "수정", argv, workspace, deadline, prompt, limit)
+
+    def review(self, run, ai, config, workspace, deadline, prompt, output):
+        if ai == "claude":
+            prompt += "\ngit을 실행할 수 없으므로 변경 내용 전체를 아래에 적습니다. 관련 소스는 파일을 열어 확인하세요.\n\n" + review_diff(workspace)
+            argv = self.claude_args("Read,Grep,Glob", config, "--json-schema", json.dumps(REVIEW_SCHEMA))
+            self.run_ai(run, ai, "검수", argv, workspace, deadline, prompt, AI_LINE_LIMIT)
+            # Without an answer in the schema the CLI still ends with exit code 0.
+            answer = (self.command_result or {}).get("structured_output")
+            if answer is None:
+                raise Halt("Claude가 정해진 형식으로 검수 결과를 내지 않아 완료 처리하지 않습니다.")
+            output.write_text(json.dumps(answer, ensure_ascii=False), encoding="utf-8")
+            return
+        schema = output.with_name("review-schema.json")
+        schema.write_text(json.dumps(REVIEW_SCHEMA), encoding="utf-8")
+        argv = self.codex_args("read-only", workspace, config, "--output-schema", str(schema), "-o", str(output))
+        self.run_ai(run, ai, "검수", argv, workspace, deadline, prompt, 16384)
+
+    def run_ai(self, run, ai, role, argv, workspace, deadline, prompt, line_limit):
+        code = self.command(run, argv, workspace, deadline, prompt, line_limit)
+        if code or (self.command_result or {}).get("is_error"):
+            raise Halt(self.ai_failure(ai, role, code))
+
+    def ai_failure(self, ai, role, code):
+        name, error = AI_NAMES[ai], self.command_error.lower()
+        if "out of credits" in error or "credit balance" in error:
+            reason = "크레딧이 부족합니다. 계정 사용량 또는 관리자 설정을 확인해 주세요."
+        elif "not logged in" in error or "/login" in error:
+            command = {"codex": "codex login", "claude": "claude auth login"}[ai]
+            reason = f"로그인이 필요합니다. 터미널에서 {command}을 실행해 주세요."
+        elif "unknown option" in error:
+            reason = "설치된 버전이 오래되어 필요한 옵션이 없습니다. 최신 버전으로 올려 주세요."
+        elif "model" in error and any(x in error for x in ("not supported", "not exist", "not have access", "not_found")):
+            reason = f"현재 계정에서 쓸 수 없는 모델입니다. 프로젝트의 {name} 모델 설정을 확인해 주세요."
+        elif any(x in error for x in ("rate limit", "usage limit", "hit your limit", "limit reached")):
             reason = "계정 사용량 제한에 도달했습니다. 사용 가능 시점을 확인해 주세요."
         else:
             reason = "실행 로그에서 인증·사용량·실행 오류를 확인해 주세요."
-        return f"Codex {role} 담당 종료 코드 {code}. {reason}"
+        return f"{name} {role} 담당 종료 코드 {code}. {reason}"
 
     @staticmethod
     def guard(workspace, base, patterns):

@@ -10,7 +10,7 @@ function boot(run){
  const fields={};for(const k of ['title','prompt','acceptance'])fields[k]={value:''};
  elements.get('task-form').elements=fields;
  const project={id:'p',name:'Example',config:{allowed:['a.xml'],commands:[],retries:1,timeout:600}};
- const state={projects:[project],tasks:[{id:'t',project_id:'p',title:'Find me',prompt:'hello',acceptance:'test',status:'todo'}],runs:[],system:{codex:true,python:'3.12'},active:null,csrf:'test'};
+ const state={projects:[project],tasks:[{id:'t',project_id:'p',title:'Find me',prompt:'hello',acceptance:'test',status:'todo'}],runs:[],system:{codex:true,claude:false,python:'3.12'},active:null,csrf:'test'};
  const context=vm.createContext({document:{hidden:false,getElementById(id){assert.ok(elements.has(id),`missing HTML id ${id}`);return elements.get(id)},querySelectorAll(){return []},addEventListener(){}},
   fetch:async url=>({ok:true,json:async()=>url.startsWith('/api/runs/')?run:state}),setTimeout(fn,ms){timers.push(ms);return timers.length},clearTimeout(){},setInterval(){},confirm:()=>true,console,Date});
  vm.runInContext(fs.readFileSync(path.join(__dirname,'../harness/static/app.js'),'utf8'),context);
@@ -55,4 +55,18 @@ test('an open run shows every step and refreshes faster than the board',async()=
 });
 test('the sample button comes before the empty numbers and board',()=>{
  assert.ok(html.indexOf('id="demo-create"')<html.indexOf('class="stats"'));
+});
+test('cards and runs name the AI that edits and the AI that reviews',async()=>{
+ const run={id:'r',task_id:'t',mode:'claude/codex',attempt:1,status:'running',stage:'worker',summary:'',events:[{seq:1,kind:'worker',message:'edit',created:'2026-01-01T00:00:00Z'}]};
+ const {elements:e,context:c,state}=boot(run);
+ const button=()=>e.get('task-board').innerHTML.match(/data-start="t" (disabled)? ?title="([^"]*)">([^<]*)</).slice(1);
+ await vm.runInContext('refresh()',c);assert.deepEqual(button(),[undefined,'Codex','Codex 실행']);
+ Object.assign(state.projects[0].config,{editor:'codex',reviewer:'claude'});vm.runInContext('render()',c);
+ assert.deepEqual(button(),['disabled','Claude 설치 필요','Codex·Claude 실행']);
+ state.system.claude=true;vm.runInContext('render()',c);
+ assert.deepEqual(button(),[undefined,'Codex 수정 · Claude 검수','Codex·Claude 실행']);
+ await vm.runInContext("showRun('r')",c); // the run keeps its own roles, not the project's
+ assert.match(e.get('run-meta').innerHTML,/Claude 수정 · Codex 검수 · 시도 1/);
+ assert.match(e.get('run-stages').innerHTML,/Claude 수정/);assert.match(e.get('run-output').textContent,/Claude 수정\nedit/);
+ run.mode='codex';await vm.runInContext('updateRun()',c);assert.match(e.get('run-stages').innerHTML,/Codex 수정/);
 });

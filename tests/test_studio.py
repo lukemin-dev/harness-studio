@@ -19,9 +19,9 @@ class ScriptedManager(Manager):
     behavior = "pass"
     calls = 0
 
-    def command(self, run, argv, cwd, deadline, input_text=None):
+    def command(self, run, argv, cwd, deadline, input_text=None, line_limit=16384):
         if argv[0] != "test-codex":
-            return super().command(run, argv, cwd, deadline, input_text)
+            return super().command(run, argv, cwd, deadline, input_text, line_limit)
         root = Path(cwd)
         if "--output-schema" in argv:
             if self.behavior == "review_mutation":
@@ -156,7 +156,7 @@ class StudioTests(unittest.TestCase):
         result = self.manager.command("credit", [sys.executable, "-c", code],
                                       self.sample["project"]["path"], time.monotonic() + 10)
         self.assertEqual(result, 1)
-        self.assertIn("크레딧이 부족", self.manager.codex_failure("수정", result))
+        self.assertIn("크레딧이 부족", self.manager.ai_failure("codex", "수정", result))
 
     def test_http_origin_csrf_and_static(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.manager))
