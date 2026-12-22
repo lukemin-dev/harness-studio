@@ -20,7 +20,7 @@
 <main>
   <header class="topbar"><span id="breadcrumb">워크스페이스 / 작업 현황</span><span id="system-status" class="system-status">환경 확인 중</span></header>
   <section id="page-overview" class="page">
-    <div class="page-heading"><div><div class="eyebrow">ORCHESTRATE. VERIFY. DELIVER.</div><h1>작업을 맡기고,<br>결과를 확인하세요.</h1><p>코드 수정부터 독립 검수까지, 하나의 작업 흐름으로 관리합니다.</p></div><button class="primary" id="new-task">＋ 새 작업</button></div>
+    <div class="page-heading"><div><h1>작업을 맡기고,<br>결과를 확인하세요.</h1><p>코드 수정부터 독립 검수까지, 하나의 작업 흐름으로 관리합니다.</p></div><button class="primary" id="new-task">＋ 새 작업</button></div>
     <div class="stats">
       <article><span>등록된 작업</span><strong id="stat-total">0</strong><small>프로젝트 전체</small></article>
       <article><span>실행 중</span><strong id="stat-running">0</strong><small>현재 진행 중인 작업</small></article>
@@ -47,7 +47,7 @@
   </div></section>
 </main>
 <dialog id="project-dialog"><form id="project-form"><div class="modal-heading"><h2 id="project-form-title">프로젝트 연결</h2><button type="button" class="icon close-dialog" aria-label="닫기">×</button></div>
-  <input type="hidden" name="id"><label>프로젝트 이름<input name="name" required maxlength="100" placeholder="예: EDMS PostgreSQL 전환"></label>
+  <input type="hidden" name="id"><label>프로젝트 이름<input name="name" required maxlength="100" placeholder="예: 회원 관리 서버"></label>
   <label>Git 저장소 폴더<input name="path" required placeholder="C:\projects\my-project"></label>
   <label>Codex 모델 <small>선택 사항 · 비우면 CLI 기본 설정</small><input name="model" maxlength="100" placeholder="계정에서 지원하는 모델 이름"></label>
   <label>수정 허용 파일 패턴 <small>한 줄에 하나, 저장소 기준 상대 경로</small><textarea name="allowed" required rows="2" placeholder="src/main/resources/mapper/**/*.xml"></textarea></label>
@@ -64,7 +64,7 @@
   <label>대상 파일·메뉴 <small>예: 공통코드 XML의 저장소 기준 경로</small><input id="task-target" maxlength="150" placeholder="대상 파일 경로 또는 메뉴 이름"></label>
   <button type="button" class="secondary" id="apply-template">선택한 양식으로 지시 채우기</button>
   <p class="help">양식은 지시 초안입니다. 대상·완료 기준을 확인한 뒤 등록하세요. 분석·검수는 보고서 저장 경로도 허용 파일에 등록해야 합니다. 등록만으로 실행되지는 않습니다.</p>
-  <label>작업 제목<input name="title" required maxlength="200" placeholder="예: RHEO SQL 전환 검수"></label>
+  <label>작업 제목<input name="title" required maxlength="200" placeholder="예: 회원 조회 SQL을 PostgreSQL 문법으로 변경"></label>
   <label>작업 지시<textarea name="prompt" rows="5" required maxlength="20000" placeholder="무엇을 바꾸고 어떤 동작을 유지해야 하는지 작성하세요."></textarea></label>
   <label>완료 기준<textarea name="acceptance" rows="3" required maxlength="12000" placeholder="예: XML 로딩 성공, SQL ID와 매개변수 유지, PostgreSQL 문법 확인"></textarea></label>
   <p id="task-lengths" class="help"></p>

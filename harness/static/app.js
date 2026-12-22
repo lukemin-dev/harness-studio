@@ -47,7 +47,7 @@ $('apply-template').onclick=()=>{
  if(!kind||!target){toast('작업 종류와 대상 파일·메뉴를 입력해 주세요.');return}
  const form=$('task-form');
  if((form.elements.prompt.value||form.elements.acceptance.value)&&!confirm('작성 중인 작업 제목·지시·완료 기준을 선택한 양식으로 바꿀까요?'))return;
- const rules='기존 시스템 구조·SQL ID·namespace·파라미터·업무 동작을 유지하세요. DB2 물성은 제외합니다. 자격 증명을 읽거나 출력하지 마세요. 실제 DB 및 외부 시스템에 쓰지 마세요. 허용 파일 범위를 벗어나야 하면 변경하지 말고 필요한 사항을 보고하세요.';
+ const rules='기존 시스템 구조·SQL ID·namespace·파라미터·업무 동작을 유지하세요. 지시에 없는 다른 DB용 SQL은 바꾸지 마세요. 자격 증명을 읽거나 출력하지 마세요. 실제 DB 및 외부 시스템에 쓰지 마세요. 허용 파일 범위를 벗어나야 하면 변경하지 말고 필요한 사항을 보고하세요.';
  const templates={
  analysis:{title:'메뉴·SQL 분석',prompt:'분석 담당으로 대상 메뉴의 조회·등록·수정·삭제 흐름과 연결 XML/SQL ID를 확인하세요. 근거 파일과 확인이 필요한 질문을 정리하세요. 소스는 수정하지 말고 harness-reports/analysis.md에 보고서를 작성하세요.',acceptance:'근거가 확인된 기능·SQL 목록, 미확인 항목, 질문 목록이 보고서에 있어야 합니다. 소스 변경 없음. 보고서 경로만 수정 허용 범위에 추가해야 합니다.'},
  conversion:{title:'PostgreSQL 문법 전환',prompt:'수정 담당으로 먼저 대상 SQL과 전환 필요성을 분석한 후, 필요한 MSSQL 문법만 PostgreSQL 문법으로 변경하세요. 이미 전환된 문법은 재수정하지 마세요. 자료형·NULL·날짜·문자열·반환 컬럼명 차이를 점검하세요. 등록된 검사를 실행하고 최종 응답에 변경 내용과 근거·남은 질문을 정리하세요.',acceptance:'변경은 지정한 SQL 문법에 한정합니다. XML 파싱 및 SQL ID·파라미터 보존을 확인하고 등록된 검사를 통과해야 합니다. 실제 DB·화면 검증을 수행하지 않았다면 명시하세요.'},
