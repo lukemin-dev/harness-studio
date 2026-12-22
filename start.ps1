@@ -1,4 +1,4 @@
-param([string]$PythonPath = "", [int]$Port = 8765, [switch]$NoBrowser)
+﻿param([string]$PythonPath = "", [int]$Port = 8765, [switch]$NoBrowser)
 $ErrorActionPreference = "Stop"
 Set-Location -LiteralPath $PSScriptRoot
 if (-not $PythonPath) {
